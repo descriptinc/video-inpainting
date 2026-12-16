@@ -20,15 +20,15 @@
    * =============================================================== */
   var CLIPS = {
     vivaldi: { title: "Concert hall", out: [1920, 1080], box: [0.041667, 0.333333, 0.916667, 0.388889] },
-    erase_3:            { title: "Erase a passerby",   out: [960, 540], note: "A man walking through a street scene, erased." },
-    replace_rose:       { title: "Glass to rose",      out: [960, 540], note: "A wine glass on the coffee table, replaced with a rose in a vase." },
-    erase_1:            { title: "Erase headphones",   out: [960, 540], note: "Headphones on the desk, erased." },
-    replace_lamp:       { title: "Swap the lamp",      out: [960, 540], note: "A floor lamp and wall sconce, replaced with brass fixtures." },
-    erase_4:            { title: "Erase a wine glass", out: [960, 540], note: "A wine glass on the coffee table, erased." },
-    replace_cactus:     { title: "Bottle to cactus",   out: [960, 540], note: "A bottle on the windowsill, replaced with a potted cactus." },
-    erase_2:            { title: "Erase a glass",      out: [960, 540], note: "A glass of water on the desk, erased." },
-    replace_headphones: { title: "Headphones to books", out: [960, 540], note: "Headphones on the desk, replaced with a stack of books." },
-    replace_logo:       { title: "Shrink the logo",    out: [960, 540], note: "A large logo on the wall, replaced with a small sticker of it." }
+    erase_3:            { mode: "erase",   title: "Erase a passerby",                 out: [960, 540], note: "Erase: the man walking through the street scene." },
+    replace_rose:       { mode: "replace", title: "Replace a wine glass with a rose", out: [960, 540], note: "Replace: the wine glass on the coffee table, with a rose in a vase." },
+    erase_1:            { mode: "erase",   title: "Erase headphones",                 out: [960, 540], note: "Erase: the headphones on the desk." },
+    replace_lamp:       { mode: "replace", title: "Replace the lamps",                out: [960, 540], note: "Replace: the floor lamp and wall sconce, with brass fixtures." },
+    erase_4:            { mode: "erase",   title: "Erase a wine glass",               out: [960, 540], note: "Erase: the wine glass on the coffee table." },
+    replace_cactus:     { mode: "replace", title: "Replace a bottle with a cactus",   out: [960, 540], note: "Replace: the bottle on the windowsill, with a potted cactus." },
+    erase_2:            { mode: "erase",   title: "Erase a glass",                    out: [960, 540], note: "Erase: the glass of water on the desk." },
+    replace_headphones: { mode: "replace", title: "Replace headphones with books",    out: [960, 540], note: "Replace: the headphones on the desk, with a stack of books." },
+    replace_logo:       { mode: "replace", title: "Replace the logo",                 out: [960, 540], note: "Replace: the large logo on the wall, with a small sticker of it." }
   };
 
   var MEDIA = {
@@ -643,7 +643,8 @@
   }
 
   /* ---------------------------------------------------------------
-   * Example player: Original → Masked → Inpainted.
+   * Example player: Original → Selected → Erased / Replaced (data-mode
+   * original → masked → inpainted).
    *
    * Each example is one packed video, [source | output | mask] side by
    * side (scripts/prepare_example.sh), so the three stay frame-locked,
@@ -928,8 +929,8 @@
     bar.innerHTML =
       '<div class="op-toggle" role="group" aria-label="View">' +
         '<button type="button" data-mode="original" class="is-active">Original</button>' +
-        '<button type="button" data-mode="masked">Masked</button>' +
-        '<button type="button" data-mode="inpainted">Inpainted</button>' +
+        '<button type="button" data-mode="masked">Selected</button>' +
+        '<button type="button" data-mode="inpainted">Erased</button>' +
       "</div>";
     fig.insertBefore(bar, tile.nextSibling);
     var note = document.createElement("p");
@@ -948,7 +949,7 @@
       MODES.forEach(function (x) { tile.classList.toggle("ip-mode-" + x, x === m); });
     }
 
-    // Transitions always pass through Masked, so the mask never just cuts between source and output.
+    // Transitions always pass through Selected, so the mask never just cuts between source and output.
     // Inside the mask the swap happens under full grain; outside it the render can still differ
     // slightly from the source, so there the two crossfade instead of popping.
     function setMode(m, instant) {
@@ -994,7 +995,7 @@
       });
     });
 
-    // Each clip plays Original → Masked → Inpainted once it's been on screen for a beat.
+    // Each clip plays Original → Selected → Erased / Replaced once it's been on screen for a beat.
     var introPending = false, onScreen = false;
     function cancelIntro() { introPending = false; clearSteps(); }
     function armIntro() {
@@ -1047,6 +1048,7 @@
       tile.style.setProperty("--arn", String(clip.out[0] / clip.out[1]));
       progress.style.left = "0%";
       note.textContent = clip.note || "";
+      bar.querySelector('[data-mode="inpainted"]').textContent = clip.mode === "replace" ? "Replaced" : "Erased";
       if (placeholder) {
         video.removeAttribute("src");
         video.load();

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Video Inpainting: Regenerating Long Video with Anchored Tree Sampling</title>
-  <meta name="description" content="Video inpainting regenerates a masked region of a video and leaves everything around it untouched. Anchored Tree Sampling keeps the fill consistent for minutes, not seconds." />
+  <meta name="description" content="Video inpainting, the model behind Erase &amp; replace in Descript, regenerates a selected region of a video and leaves everything around it untouched. Anchored Tree Sampling keeps the result consistent for minutes, not seconds." />
   <link rel="icon" type="image/png" sizes="96x96" href="https://static-cdn.descript.com/web/icons/favicon-96x96.png" />
   <link rel="icon" type="image/svg+xml" href="https://static-cdn.descript.com/web/icons/favicon.svg" />
   <link rel="shortcut icon" href="https://static-cdn.descript.com/web/icons/favicon.ico" />
@@ -16,7 +16,7 @@
   <section class="hero" id="top">
     <div class="hero__inner">
       <h1 class="hero__title">Video Inpainting</h1>
-      <p class="hero__tagline">Regenerating any region of a video, <em>consistently for as long as it runs</em></p>
+      <p class="hero__tagline">Erasing or replacing anything in a video, <em>consistently for as long as it runs</em></p>
       <div class="authors">
         <span>Matthew Bendel</span>
         <span>Vicki Anand</span>
@@ -40,19 +40,21 @@
     </figure>
 
     <p class="hero__sub">
-      Inpainting fills a masked region of a video with new content that matches everything around
-      it. The rest of the frame stays untouched, and <strong>the fill holds steady for the full
-      length of the video</strong>. Long videos are possible because of
-      <a href="https://descriptinc.github.io/ATS/" target="_blank" rel="noopener">Anchored Tree Sampling</a>.
+      Inpainting regenerates a selected region of a video with new content that matches everything
+      around it. The rest of the frame stays untouched, and <strong>the result holds steady for the
+      full length of the video</strong>. In Descript it powers <strong>Erase &amp; replace</strong>:
+      select a subject, then erase it or describe what to replace it with. Long videos are possible
+      because of <a href="https://descriptinc.github.io/ATS/" target="_blank" rel="noopener">Anchored Tree Sampling</a>.
     </p>
   </section>
 
   <!-- EXAMPLES (shown once main.js lists example clips) -->
   <section class="section section--alt" id="examples" hidden>
-    <div class="section__head"><h2>Examples</h2></div>
+    <div class="section__head"><h2>Erase &amp; replace</h2></div>
     <p class="prose prose--lead">
-      Each clip plays its <em>Original</em>, then the <em>Masked</em> region to regenerate, then
-      the <em>Inpainted</em> result. Use the toggle to step between them.
+      Each clip plays its <em>Original</em>, then the <em>Selected</em> subject being regenerated,
+      then the result: <em>Erased</em>, or <em>Replaced</em> with something new. Use the toggle to
+      step between them.
     </p>
     <figure class="op-figure" data-op="gallery">
       <div class="op-thumbs" id="op-thumbs"></div>
@@ -63,9 +65,11 @@
   <section class="section" id="method">
     <div class="section__head"><h2>Method</h2></div>
     <p class="prose prose--lead">
-      Inpainting regenerates a masked region and leaves the rest of the frame untouched. A
-      pretrained video-to-video generator fills the region so it moves with the scene around it.
-      The hard part is doing that consistently for minutes at a time.
+      A subject is selected by clicking it or describing it, and the selection follows it through
+      every frame. A pretrained video-to-video generator then regenerates that region, either
+      filling in what was behind the subject or drawing what it was described as, so the result
+      moves with the scene around it. The rest of the frame stays untouched. The hard part is
+      doing that consistently for minutes at a time.
     </p>
 
     <h3 class="subhead">Anchored Tree Sampling</h3>
@@ -73,7 +77,7 @@
       <p>
         The model generates a few seconds at a time, so long videos are usually built by
         <strong>autoregressive rollout</strong>: each chunk is conditioned on the one before it.
-        Errors compound, and the fill slowly <strong>drifts</strong>. Surrounded on every side by
+        Errors compound, and the regenerated region slowly <strong>drifts</strong>. Surrounded on every side by
         footage that never changes, that drift is easy to see.
       </p>
       <p>
