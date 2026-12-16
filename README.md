@@ -38,8 +38,16 @@ Pack them into one frame-locked video and poster:
 scripts/prepare_example.sh <id> source.mp4 output.mp4 mask.mp4
 ```
 
+For side-by-side renders (source on the left with the masked object outlined in
+green, inpainted output on the right), `prepare_sbs_example.py` derives the
+mask and a clean source from the render itself:
+
+```bash
+scripts/prepare_sbs_example.py erase_1 ../inpaint_vids/erase_1.mp4 [<id> <render.mp4> ...]
+```
+
 Then add `<id>` to `CLIPS` (with `out` set to the panel size the script prints)
-and to `MEDIA.examples`, replacing a placeholder. The Examples section stays
+and to `MEDIA.examples`. The Examples section stays
 hidden while `MEDIA.examples` is empty.
 
 Upload the encoded videos to the bucket the page reads from when deployed:

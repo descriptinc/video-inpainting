@@ -13,21 +13,27 @@
    * overlay shows exactly what the model was given: the "Input" view.
    *
    * Examples are packed videos, [source | output | mask] side by side,
-   * with a packed poster (scripts/prepare_example.sh); `out` is the size
-   * of one panel. `placeholder: true` stands in until media lands.
+   * with a packed poster (scripts/prepare_example.sh, or
+   * scripts/prepare_sbs_example.py for outlined side-by-side renders);
+   * `out` is the size of one panel. `placeholder: true` shows a CSS
+   * stand-in instead, for clips whose media hasn't landed.
    * =============================================================== */
   var CLIPS = {
     vivaldi: { title: "Concert hall", out: [1920, 1080], box: [0.041667, 0.333333, 0.916667, 0.388889] },
-    // TODO: replace placeholders with packed examples
-    ph_remove_person: { title: "Remove a passerby", out: [1920, 1080], placeholder: true, note: "Placeholder: a person walking through the back of the shot, removed." },
-    ph_remove_mic:    { title: "Remove a mic",      out: [1080, 1920], placeholder: true, note: "Placeholder: a handheld mic removed from a vertical interview." },
-    ph_remove_logo:   { title: "Remove a logo",     out: [1920, 1080], placeholder: true, note: "Placeholder: a logo on a shirt, tracked and removed." },
-    ph_remove_object: { title: "Clear the desk",    out: [1920, 1080], placeholder: true, note: "Placeholder: clutter cleared from a desk behind the speaker." }
+    erase_3:            { title: "Erase a passerby",   out: [960, 540], note: "A man walking through a street scene, erased." },
+    replace_rose:       { title: "Glass to rose",      out: [960, 540], note: "A wine glass on the coffee table, replaced with a rose in a vase." },
+    erase_1:            { title: "Erase headphones",   out: [960, 540], note: "Headphones on the desk, erased." },
+    replace_lamp:       { title: "Swap the lamp",      out: [960, 540], note: "A floor lamp and wall sconce, replaced with brass fixtures." },
+    erase_4:            { title: "Erase a wine glass", out: [960, 540], note: "A wine glass on the coffee table, erased." },
+    replace_cactus:     { title: "Bottle to cactus",   out: [960, 540], note: "A bottle on the windowsill, replaced with a potted cactus." },
+    erase_2:            { title: "Erase a glass",      out: [960, 540], note: "A glass of water on the desk, erased." },
+    replace_headphones: { title: "Headphones to books", out: [960, 540], note: "Headphones on the desk, replaced with a stack of books." },
+    replace_logo:       { title: "Shrink the logo",    out: [960, 540], note: "A large logo on the wall, replaced with a small sticker of it." }
   };
 
   var MEDIA = {
     hero: "vivaldi",
-    examples: ["ph_remove_person", "ph_remove_mic", "ph_remove_logo", "ph_remove_object"]
+    examples: ["erase_3", "replace_rose", "erase_1", "replace_lamp", "erase_4", "replace_cactus", "erase_2", "replace_headphones", "replace_logo"]
   };
 
   // Videos come from the GCS bucket once deployed; locally, from media/.
@@ -661,6 +667,7 @@
     "uniform float u_texel;",
     "uniform float u_time;",
     "uniform float u_srcMix;",
+    "uniform float u_srcMixIn;",
     "uniform float u_reveal;",
     "uniform float u_colorMix;",
     "float hash(vec3 p) {",
@@ -679,8 +686,10 @@
     "  return texture2D(u_frame, vec2((x + i) / 3.0, uv.y));",
     "}",
     "void main() {",
-    "  vec3 base = mix(panel(1.0, v_uv).rgb, panel(0.0, v_uv).rgb, u_srcMix);",
-    "  if (panel(2.0, v_uv).r < 0.5) { gl_FragColor = vec4(base, 1.0); return; }",
+    // outside the mask the source crossfades to the output; inside it swaps under the grain
+    "  bool masked = panel(2.0, v_uv).r >= 0.5;",
+    "  vec3 base = mix(panel(1.0, v_uv).rgb, panel(0.0, v_uv).rgb, masked ? u_srcMixIn : u_srcMix);",
+    "  if (!masked) { gl_FragColor = vec4(base, 1.0); return; }",
     "  vec2 px = floor(v_uv * u_size * u_scale);",
     // depth into the mask from a blurred copy: 0 at its edge, 1 well inside
     "  float depth = clamp((texture2D(u_maskLo, v_uv).r - 0.5) * 2.0, 0.0, 1.0);",
@@ -714,7 +723,7 @@
     try { program = compileProgram(gl, QUAD_VS, FRAME_FS); } catch (e) { return null; }
     var loc = {};
     ["a_position", "u_frame", "u_colors", "u_maskLo", "u_size", "u_scale", "u_texel", "u_time",
-      "u_srcMix", "u_reveal", "u_colorMix"].forEach(function (n) {
+      "u_srcMix", "u_srcMixIn", "u_reveal", "u_colorMix"].forEach(function (n) {
       loc[n] = n.charAt(0) === "a" ? gl.getAttribLocation(program, n) : gl.getUniformLocation(program, n);
     });
     var quad = gl.createBuffer();
@@ -744,7 +753,8 @@
     var smooth = new Float32Array(colorCount), colors = null, target = null;
     var lastSample = -Infinity, lastSmooth = 0, colorFadeStart = 0;
 
-    var srcMix = 1, reveal = 1, tweens = {};
+    // srcMix / srcMixIn: 1 shows the source, 0 the output, outside / inside the mask; reveal: 1 = no grain
+    var state = { srcMix: 1, srcMixIn: 1, reveal: 1 }, tweens = {};
     var frameId = 0, visible = true, lastDraw = 0, hasFrame = false;
     var cssW = 1, cssH = 1, scale = 1, texel = 0.001;
 
@@ -800,12 +810,10 @@
     function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
     function stepTweens(now) {
       var any = false;
-      ["srcMix", "reveal"].forEach(function (k) {
+      Object.keys(tweens).forEach(function (k) {
         var tw = tweens[k];
-        if (!tw) return;
         var t = Math.min(1, (now - tw.start) / tw.dur);
-        var v = tw.from + (tw.to - tw.from) * easeOut(t);
-        if (k === "srcMix") srcMix = v; else reveal = v;
+        state[k] = tw.from + (tw.to - tw.from) * easeOut(t);
         if (t >= 1) { delete tweens[k]; if (tw.done) tw.done(); } else { any = true; }
       });
       return any;
@@ -817,7 +825,7 @@
       var tweening = stepTweens(now);
       var src = frameSource();
       var playing = !video.paused && !video.ended;
-      var noisy = reveal < 1;
+      var noisy = state.reveal < 1;
       if (tweening || playing || noisy) schedule();
       if (!tweening && !playing && noisy && now - lastDraw < IDLE_FRAME_MS) return;
       lastDraw = now;
@@ -845,8 +853,9 @@
       gl.uniform1f(loc.u_scale, scale);
       gl.uniform1f(loc.u_texel, texel);
       gl.uniform1f(loc.u_time, (now % 1e6) / 1000);
-      gl.uniform1f(loc.u_srcMix, srcMix);
-      gl.uniform1f(loc.u_reveal, reveal * 1.001);
+      gl.uniform1f(loc.u_srcMix, state.srcMix);
+      gl.uniform1f(loc.u_srcMixIn, state.srcMixIn);
+      gl.uniform1f(loc.u_reveal, state.reveal * 1.001);
       gl.uniform1f(loc.u_colorMix, colorFadeStart ? Math.min(1, (now - colorFadeStart) / COLOR_FADE_MS) : 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
@@ -856,13 +865,12 @@
     }
 
     function tween(key, to, ms, done) {
-      var from = key === "srcMix" ? srcMix : reveal;
       if (reduceMotion || ms <= 0) {
-        if (key === "srcMix") srcMix = to; else reveal = to;
+        state[key] = to;
         delete tweens[key];
         if (done) done();
       } else {
-        tweens[key] = { from: from, to: to, start: performance.now(), dur: ms, done: done };
+        tweens[key] = { from: state[key], to: to, start: performance.now(), dur: ms, done: done };
       }
       schedule();
     }
@@ -881,8 +889,7 @@
     return {
       reset: function () {
         tweens = {};
-        srcMix = 1;
-        reveal = 1;
+        state = { srcMix: 1, srcMixIn: 1, reveal: 1 };
         target = colors = null;
         colorFadeStart = 0;
         lastSample = -Infinity;
@@ -942,7 +949,8 @@
     }
 
     // Transitions always pass through Masked, so the mask never just cuts between source and output.
-    // Under full grain the two are identical outside the mask, so swapping them there is invisible.
+    // Inside the mask the swap happens under full grain; outside it the render can still differ
+    // slightly from the source, so there the two crossfade instead of popping.
     function setMode(m, instant) {
       if (m === mode && !instant) return;
       clearSteps();
@@ -956,20 +964,26 @@
       if (placeholder || !renderer) return;
       if (instant) {
         renderer.tween("srcMix", m === "inpainted" ? 0 : 1, 0);
+        renderer.tween("srcMixIn", m === "inpainted" ? 0 : 1, 0);
         renderer.tween("reveal", m === "masked" ? 0 : 1, 0);
         return;
       }
       if (m === "masked") {
-        renderer.tween("reveal", 0, HIDE_MS, function () { renderer.tween("srcMix", 1, 0); });
+        renderer.tween("reveal", 0, HIDE_MS, function () {
+          renderer.tween("srcMixIn", 1, 0);
+          renderer.tween("srcMix", 1, UNSWAP_MS);
+        });
       } else if (m === "inpainted") {
         renderer.tween("reveal", 0, from === "masked" ? 0 : HIDE_MS, function () {
-          renderer.tween("srcMix", 0, 0);
+          renderer.tween("srcMixIn", 0, 0);
+          renderer.tween("srcMix", 0, REVEAL_MS);
           renderer.tween("reveal", 1, REVEAL_MS);
         });
       } else if (from === "masked") {
         renderer.tween("reveal", 1, UNMASK_MS);
       } else {
         renderer.tween("srcMix", 1, UNSWAP_MS);
+        renderer.tween("srcMixIn", 1, UNSWAP_MS);
       }
     }
 
