@@ -25,6 +25,7 @@
 
 /* sized so tall canvases stay within the viewport and wide ones within the column */
 .op-canvas.video-tile {
+  cursor: pointer;
   aspect-ratio: var(--ar, 16 / 9);
   width: min(100%, calc(var(--canvas-max-h) * var(--arn, 1.7778)));
   margin: 0 auto;
@@ -85,14 +86,32 @@
 
 /* ---------- example player: Original → Masked → Inpainted ---------- */
 /* the packed poster's source panel shows until the first frame is drawn */
-.ip-canvas { background: #1b1418 var(--poster, none) 0 0 / 300% 100% no-repeat; container-type: size; }
+.ip-canvas {
+  background: #1b1418 var(--poster, none) 0 0 / calc(var(--panels, 3) * 100%) 100% no-repeat;
+  container-type: size;
+}
 .ip-render { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .ip-canvas.has-frame .ip-render { opacity: 1; }
 /* drawn through WebGL; kept rendered (not display: none) so every browser keeps decoding it */
-.ip-video { position: absolute; top: 0; left: 0; width: 300%; height: 100%; opacity: 0; pointer-events: none; }
+.ip-video {
+  position: absolute; top: 0; left: 0; width: calc(var(--panels, 3) * 100%); height: 100%;
+  opacity: 0; pointer-events: none;
+}
 .ip-canvas.no-webgl .ip-video { opacity: 1; left: -100%; }
 
-.ip-thumb { background-repeat: no-repeat; background-size: 300% 100%; background-position: 50% 0; }
+/* thumbnails show the first output panel of the packed poster */
+.ip-thumb {
+  background-repeat: no-repeat;
+  background-size: calc(var(--panels, 3) * 100%) 100%;
+  background-position: calc(100% / (var(--panels, 3) - 1)) 0;
+}
+/* clips that show an erase and a replace of one selection */
+.ip-thumb { position: relative; }
+.ip-thumb--both::after {
+  content: "Erase + replace"; position: absolute; left: 4px; bottom: 4px;
+  font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.04em; line-height: 1;
+  padding: 3px 5px; border-radius: 999px; background: var(--rec-red); color: #fff;
+}
 .ip-thumb--placeholder {
   display: grid; place-items: center;
   background: radial-gradient(120% 90% at 50% 28%, #fff 0%, var(--canvas) 55%, #f3e7e0 100%);

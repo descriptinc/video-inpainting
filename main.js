@@ -20,20 +20,19 @@
    * =============================================================== */
   var CLIPS = {
     vivaldi: { title: "Concert hall", out: [1920, 1080], box: [0.041667, 0.333333, 0.916667, 0.388889] },
-    erase_3:            { mode: "erase",   title: "Erase a passerby",                 out: [960, 540], note: "Erase: the man walking through the street scene." },
-    replace_rose:       { mode: "replace", title: "Replace a wine glass with a rose", out: [960, 540], note: "Replace: the wine glass on the coffee table, with a rose in a vase." },
-    erase_1:            { mode: "erase",   title: "Erase headphones",                 out: [960, 540], note: "Erase: the headphones on the desk." },
-    replace_lamp:       { mode: "replace", title: "Replace the lamps",                out: [960, 540], note: "Replace: the floor lamp and wall sconce, with brass fixtures." },
-    erase_4:            { mode: "erase",   title: "Erase a wine glass",               out: [960, 540], note: "Erase: the wine glass on the coffee table." },
-    replace_cactus:     { mode: "replace", title: "Replace a bottle with a cactus",   out: [960, 540], note: "Replace: the bottle on the windowsill, with a potted cactus." },
-    erase_2:            { mode: "erase",   title: "Erase a glass",                    out: [960, 540], note: "Erase: the glass of water on the desk." },
-    replace_headphones: { mode: "replace", title: "Replace headphones with books",    out: [960, 540], note: "Replace: the headphones on the desk, with a stack of books." },
-    replace_logo:       { mode: "replace", title: "Replace the logo",                 out: [960, 540], note: "Replace: the large logo on the wall, with a small sticker of it." }
+    // `outputs` lists the packed output panels in order: one selection, erased and/or replaced
+    glass_erase_replace:      { outputs: ["erase", "replace"], title: "Erase or replace a wine glass", out: [960, 540], note: "One selection, the wine glass on the coffee table: erased, then replaced with a rose in a vase." },
+    erase_3:                  { outputs: ["erase"],   title: "Erase a passerby",               out: [960, 540], note: "Erase: the man walking through the street scene." },
+    replace_lamp:             { outputs: ["replace"], title: "Replace the lamps",              out: [960, 540], note: "Replace: the floor lamp and wall sconce, with brass fixtures." },
+    headphones_erase_replace: { outputs: ["erase", "replace"], title: "Erase or replace headphones", out: [960, 540], note: "One selection, the headphones on the desk: erased, then replaced with a stack of books." },
+    replace_cactus:           { outputs: ["replace"], title: "Replace a bottle with a cactus", out: [960, 540], note: "Replace: the bottle on the windowsill, with a potted cactus." },
+    erase_2:                  { outputs: ["erase"],   title: "Erase a glass",                  out: [960, 540], note: "Erase: the glass of water on the desk." },
+    replace_logo:             { outputs: ["replace"], title: "Replace the logo",               out: [960, 540], note: "Replace: the large logo on the wall, with a small sticker of it." }
   };
 
   var MEDIA = {
     hero: "vivaldi",
-    examples: ["erase_3", "replace_rose", "erase_1", "replace_lamp", "erase_4", "replace_cactus", "erase_2", "replace_headphones", "replace_logo"]
+    examples: ["glass_erase_replace", "headphones_erase_replace", "erase_3", "replace_lamp", "replace_cactus", "erase_2", "replace_logo"]
   };
 
   // Videos come from the GCS bucket once deployed; locally, from media/.
@@ -568,9 +567,7 @@
     });
     video.addEventListener("pause", function () { tile.classList.remove("is-playing"); });
     video.addEventListener("ended", function () { tile.classList.remove("is-playing"); });
-    tile.querySelector(".video-tile__play").addEventListener("click", function () {
-      if (video.paused) { video.play().catch(function () {}); } else { video.pause(); }
-    });
+    bindPlayToggle(tile, video);
     tile.querySelector(".scrubber__track").addEventListener("click", function (e) {
       e.stopPropagation();
       if (!video.duration) return;
@@ -624,6 +621,15 @@
     });
   }
 
+  // A click anywhere on the player plays or pauses it, except on its own controls.
+  function bindPlayToggle(tile, video, enabled) {
+    tile.addEventListener("click", function (e) {
+      if (e.target.closest(".scrubber, .video-tile__mute, .video-tile__fs")) return;
+      if (enabled && !enabled()) return;
+      if (video.paused) { video.play().catch(function () {}); } else { video.pause(); }
+    });
+  }
+
   function addFullscreenToggle(tile, video) {
     var btn = document.createElement("button");
     btn.type = "button";
@@ -646,16 +652,20 @@
    * Example player: Original → Selected → Erased / Replaced (data-mode
    * original → masked → inpainted).
    *
-   * Each example is one packed video, [source | output | mask] side by
-   * side (scripts/prepare_example.sh), so the three stay frame-locked,
-   * and its poster is a packed frame too. A WebGL pass draws the source
-   * or the output and, while masked, covers the mask with the same
-   * generating grain as the hero. Placeholder clips (no media yet) step
-   * through the same three states with a CSS stand-in.
+   * Each example is one packed video, [source | output 1 | ... | mask]
+   * side by side (scripts/prepare_sbs_example.py), so every panel stays
+   * frame-locked, and its poster is a packed frame too. A clip with
+   * several outputs (an erase and a replace of the same selection) shows
+   * them all in one player. A WebGL pass draws the source or an output
+   * and, while selected, covers the mask with the same generating grain
+   * as the hero. Placeholder clips (no media yet) step through the same
+   * states with a CSS stand-in.
    * ------------------------------------------------------------- */
-  var EXAMPLE_HOLD_MS = [1000, 1100];
+  // Original → Selected, Selected → first output, then between each further output.
+  var EXAMPLE_HOLD_MS = [1000, 1100, 2400];
   var UNMASK_MS = 450;
   var UNSWAP_MS = 350;
+  var SWAP_MS = 700;
 
   var FRAME_FS = [
     "precision highp float;",
@@ -671,6 +681,10 @@
     "uniform float u_srcMixIn;",
     "uniform float u_reveal;",
     "uniform float u_colorMix;",
+    "uniform float u_panels;",
+    "uniform float u_out;",
+    "uniform float u_outPrev;",
+    "uniform float u_outMix;",
     "float hash(vec3 p) {",
     "  p = fract(p * vec3(0.1031, 0.1030, 0.0973));",
     "  p += dot(p, p.yxz + 33.33);",
@@ -684,12 +698,14 @@
     // half-texel clamp keeps linear filtering from bleeding across panel seams
     "vec4 panel(float i, vec2 uv) {",
     "  float x = clamp(uv.x, u_texel, 1.0 - u_texel);",
-    "  return texture2D(u_frame, vec2((x + i) / 3.0, uv.y));",
+    "  return texture2D(u_frame, vec2((x + i) / u_panels, uv.y));",
     "}",
     "void main() {",
     // outside the mask the source crossfades to the output; inside it swaps under the grain
-    "  bool masked = panel(2.0, v_uv).r >= 0.5;",
-    "  vec3 base = mix(panel(1.0, v_uv).rgb, panel(0.0, v_uv).rgb, masked ? u_srcMixIn : u_srcMix);",
+    "  bool masked = panel(u_panels - 1.0, v_uv).r >= 0.5;",
+    // switching between outputs crossfades from the previous one
+    "  vec3 result = mix(panel(u_outPrev, v_uv).rgb, panel(u_out, v_uv).rgb, u_outMix);",
+    "  vec3 base = mix(result, panel(0.0, v_uv).rgb, masked ? u_srcMixIn : u_srcMix);",
     "  if (!masked) { gl_FragColor = vec4(base, 1.0); return; }",
     "  vec2 px = floor(v_uv * u_size * u_scale);",
     // depth into the mask from a blurred copy: 0 at its edge, 1 well inside
@@ -724,7 +740,7 @@
     try { program = compileProgram(gl, QUAD_VS, FRAME_FS); } catch (e) { return null; }
     var loc = {};
     ["a_position", "u_frame", "u_colors", "u_maskLo", "u_size", "u_scale", "u_texel", "u_time",
-      "u_srcMix", "u_srcMixIn", "u_reveal", "u_colorMix"].forEach(function (n) {
+      "u_srcMix", "u_srcMixIn", "u_reveal", "u_colorMix", "u_panels", "u_out", "u_outPrev", "u_outMix"].forEach(function (n) {
       loc[n] = n.charAt(0) === "a" ? gl.getAttribLocation(program, n) : gl.getUniformLocation(program, n);
     });
     var quad = gl.createBuffer();
@@ -755,9 +771,12 @@
     var lastSample = -Infinity, lastSmooth = 0, colorFadeStart = 0;
 
     // srcMix / srcMixIn: 1 shows the source, 0 the output, outside / inside the mask; reveal: 1 = no grain
-    var state = { srcMix: 1, srcMixIn: 1, reveal: 1 }, tweens = {};
+    var state = { srcMix: 1, srcMixIn: 1, reveal: 1, outMix: 1 }, tweens = {};
     var frameId = 0, visible = true, lastDraw = 0, hasFrame = false;
     var cssW = 1, cssH = 1, scale = 1, texel = 0.001;
+    // the packed layout: panel 0 is the source, the last is the mask, `out` is the output on show
+    // (crossfading from `outPrev` as state.outMix runs 0 → 1)
+    var panels = 3, out = 1, outPrev = 1;
 
     function resize() {
       var r = tile.getBoundingClientRect();
@@ -780,12 +799,12 @@
     function sample(src, now) {
       if (now - lastSample < COLOR_SAMPLE_MS) return;
       lastSample = now;
-      var w = (src.videoWidth || src.naturalWidth) / 3, h = src.videoHeight || src.naturalHeight;
+      var w = (src.videoWidth || src.naturalWidth) / panels, h = src.videoHeight || src.naturalHeight;
       try {
         colorCtx.drawImage(src, 0, 0, w, h, 0, 0, COLOR_SAMPLE_SIZE, COLOR_SAMPLE_SIZE);
         target = colorCtx.getImageData(0, 0, COLOR_SAMPLE_SIZE, COLOR_SAMPLE_SIZE).data;
         maskCtx.filter = "blur(3px)";
-        maskCtx.drawImage(src, 2 * w, 0, w, h, 0, 0, COLOR_SAMPLE_SIZE, COLOR_SAMPLE_SIZE);
+        maskCtx.drawImage(src, (panels - 1) * w, 0, w, h, 0, 0, COLOR_SAMPLE_SIZE, COLOR_SAMPLE_SIZE);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, maskTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas);
@@ -838,7 +857,7 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
       } catch (e) { return; }
       if (!hasFrame) { hasFrame = true; tile.classList.add("has-frame"); }
-      texel = 0.5 / Math.max(1, (src.videoWidth || src.naturalWidth) / 3);
+      texel = 0.5 / Math.max(1, (src.videoWidth || src.naturalWidth) / panels);
       sample(src, now);
       smoothColors(now);
 
@@ -857,6 +876,10 @@
       gl.uniform1f(loc.u_srcMix, state.srcMix);
       gl.uniform1f(loc.u_srcMixIn, state.srcMixIn);
       gl.uniform1f(loc.u_reveal, state.reveal * 1.001);
+      gl.uniform1f(loc.u_panels, panels);
+      gl.uniform1f(loc.u_out, out);
+      gl.uniform1f(loc.u_outPrev, outPrev);
+      gl.uniform1f(loc.u_outMix, state.outMix);
       gl.uniform1f(loc.u_colorMix, colorFadeStart ? Math.min(1, (now - colorFadeStart) / COLOR_FADE_MS) : 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
@@ -888,15 +911,32 @@
     posterImg.addEventListener("load", schedule);
 
     return {
-      reset: function () {
+      reset: function (panelCount) {
         tweens = {};
-        state = { srcMix: 1, srcMixIn: 1, reveal: 1 };
+        state = { srcMix: 1, srcMixIn: 1, reveal: 1, outMix: 1 };
+        panels = panelCount;
+        out = outPrev = 1;
         target = colors = null;
         colorFadeStart = 0;
         lastSample = -Infinity;
         hasFrame = false;
         tile.classList.remove("has-frame");
         schedule();
+      },
+      // which output panel the result shows; a hard switch, so only while the grain covers the mask
+      setOutput: function (panel) {
+        out = outPrev = panel;
+        delete tweens.outMix;
+        state.outMix = 1;
+        schedule();
+      },
+      // crossfade straight from the output on show to another one
+      crossfadeOutput: function (panel, ms) {
+        if (panel === out) return;
+        outPrev = state.outMix < 0.5 ? outPrev : out;
+        out = panel;
+        state.outMix = 0;
+        tween("outMix", 1, ms);
       },
       tween: tween
     };
@@ -923,49 +963,70 @@
     var renderer = createFrameRenderer(tile, video, posterImg);
     if (!renderer) tile.classList.add("no-webgl");
 
-    var MODES = ["original", "masked", "inpainted"];
+    // Modes: "original", "masked" (shown as Selected), and "out0", "out1", … one per output panel.
+    var OUTPUT_LABELS = { erase: "Erased", replace: "Replaced" };
     var bar = document.createElement("div");
     bar.className = "op-figure__bar";
-    bar.innerHTML =
-      '<div class="op-toggle" role="group" aria-label="View">' +
-        '<button type="button" data-mode="original" class="is-active">Original</button>' +
-        '<button type="button" data-mode="masked">Selected</button>' +
-        '<button type="button" data-mode="inpainted">Erased</button>' +
-      "</div>";
+    bar.innerHTML = '<div class="op-toggle" role="group" aria-label="View"></div>';
+    var toggle = bar.firstChild;
     fig.insertBefore(bar, tile.nextSibling);
     var note = document.createElement("p");
     note.className = "op-figure__note";
     fig.insertBefore(note, bar.nextSibling);
 
-    var mode = "original", placeholder = false, steps = [];
+    var mode = "original", placeholder = false, outputs = [], steps = [];
     function clearSteps() { steps.forEach(clearTimeout); steps = []; }
     function later(fn, ms) { steps.push(setTimeout(fn, ms)); }
+    function isOutput(m) { return m.indexOf("out") === 0; }
+    function outputPanel(m) { return parseInt(m.slice(3), 10) + 1; }
+
+    function buildToggle() {
+      toggle.innerHTML = "";
+      var modes = [["original", "Original"], ["masked", "Selected"]].concat(outputs.map(function (o, i) {
+        return ["out" + i, OUTPUT_LABELS[o] || o];
+      }));
+      modes.forEach(function (pair) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("data-mode", pair[0]);
+        b.textContent = pair[1];
+        b.addEventListener("click", function () {
+          cancelIntro();
+          setMode(pair[0]);
+        });
+        toggle.appendChild(b);
+      });
+    }
 
     function render(m) {
       mode = m;
-      bar.querySelectorAll("button").forEach(function (b) {
+      toggle.querySelectorAll("button").forEach(function (b) {
         b.classList.toggle("is-active", b.getAttribute("data-mode") === m);
       });
-      MODES.forEach(function (x) { tile.classList.toggle("ip-mode-" + x, x === m); });
+      tile.classList.toggle("ip-mode-original", m === "original");
+      tile.classList.toggle("ip-mode-masked", m === "masked");
+      tile.classList.toggle("ip-mode-inpainted", isOutput(m));
     }
 
-    // Transitions always pass through Selected, so the mask never just cuts between source and output.
-    // Inside the mask the swap happens under full grain; outside it the render can still differ
-    // slightly from the source, so there the two crossfade instead of popping.
+    // Going from the source to a result passes through Selected, so the mask never just cuts between
+    // them: inside the mask the swap happens under full grain; outside it the render can still differ
+    // slightly from the source, so there the two crossfade instead of popping. Between two results,
+    // the whole frame crossfades straight across.
     function setMode(m, instant) {
       if (m === mode && !instant) return;
       clearSteps();
       var from = mode;
-      if (placeholder && m === "inpainted" && from === "original" && !instant) {
+      if (placeholder && isOutput(m) && from === "original" && !instant) {
         render("masked");
-        later(function () { render("inpainted"); }, HIDE_MS);
+        later(function () { render(m); }, HIDE_MS);
         return;
       }
       render(m);
       if (placeholder || !renderer) return;
       if (instant) {
-        renderer.tween("srcMix", m === "inpainted" ? 0 : 1, 0);
-        renderer.tween("srcMixIn", m === "inpainted" ? 0 : 1, 0);
+        renderer.setOutput(isOutput(m) ? outputPanel(m) : 1);
+        renderer.tween("srcMix", isOutput(m) ? 0 : 1, 0);
+        renderer.tween("srcMixIn", isOutput(m) ? 0 : 1, 0);
         renderer.tween("reveal", m === "masked" ? 0 : 1, 0);
         return;
       }
@@ -974,8 +1035,12 @@
           renderer.tween("srcMixIn", 1, 0);
           renderer.tween("srcMix", 1, UNSWAP_MS);
         });
-      } else if (m === "inpainted") {
+      } else if (isOutput(m) && isOutput(from)) {
+        // one result straight to another: no need to show the selection again
+        renderer.crossfadeOutput(outputPanel(m), SWAP_MS);
+      } else if (isOutput(m)) {
         renderer.tween("reveal", 0, from === "masked" ? 0 : HIDE_MS, function () {
+          renderer.setOutput(outputPanel(m));
           renderer.tween("srcMixIn", 0, 0);
           renderer.tween("srcMix", 0, REVEAL_MS);
           renderer.tween("reveal", 1, REVEAL_MS);
@@ -988,14 +1053,7 @@
       }
     }
 
-    bar.querySelectorAll("button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        cancelIntro();
-        setMode(b.getAttribute("data-mode"));
-      });
-    });
-
-    // Each clip plays Original → Selected → Erased / Replaced once it's been on screen for a beat.
+    // Each clip plays Original → Selected → each output in turn, once it's been on screen for a beat.
     var introPending = false, onScreen = false;
     function cancelIntro() { introPending = false; clearSteps(); }
     function armIntro() {
@@ -1003,8 +1061,14 @@
       introPending = false;
       later(function () {
         setMode("masked");
-        later(function () { setMode("inpainted"); }, HIDE_MS + EXAMPLE_HOLD_MS[1]);
+        later(function () { showOutput(0); }, HIDE_MS + EXAMPLE_HOLD_MS[1]);
       }, EXAMPLE_HOLD_MS[0]);
+    }
+    function showOutput(i) {
+      setMode("out" + i);
+      if (i + 1 < outputs.length) {
+        later(function () { showOutput(i + 1); }, (i === 0 ? REVEAL_MS : SWAP_MS) + EXAMPLE_HOLD_MS[2]);
+      }
     }
     if ("IntersectionObserver" in window) {
       new IntersectionObserver(function (entries) {
@@ -1024,10 +1088,7 @@
     });
     video.addEventListener("pause", function () { tile.classList.remove("is-playing"); });
     video.addEventListener("ended", function () { tile.classList.remove("is-playing"); });
-    tile.querySelector(".video-tile__play").addEventListener("click", function () {
-      if (placeholder) return;
-      if (video.paused) { video.play().catch(function () {}); } else { video.pause(); }
-    });
+    bindPlayToggle(tile, video, function () { return !placeholder; });
     tile.querySelector(".scrubber__track").addEventListener("click", function (e) {
       e.stopPropagation();
       if (!video.duration) return;
@@ -1048,7 +1109,9 @@
       tile.style.setProperty("--arn", String(clip.out[0] / clip.out[1]));
       progress.style.left = "0%";
       note.textContent = clip.note || "";
-      bar.querySelector('[data-mode="inpainted"]').textContent = clip.mode === "replace" ? "Replaced" : "Erased";
+      outputs = clip.outputs || ["erase"];
+      buildToggle();
+      tile.style.setProperty("--panels", String(outputs.length + 2));
       if (placeholder) {
         video.removeAttribute("src");
         video.load();
@@ -1056,7 +1119,7 @@
         tile.style.setProperty("--poster", "url('" + posterUrl(id) + "')");
         posterImg.src = posterUrl(id);
         video.src = videoUrl(id);
-        if (renderer) renderer.reset();
+        if (renderer) renderer.reset(outputs.length + 2);
       }
       render("original");
       setMode("original", true);
@@ -1090,11 +1153,13 @@
       var clip = CLIPS[id];
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "op-thumb ip-thumb" + (clip.placeholder ? " ip-thumb--placeholder" : "");
+      var both = (clip.outputs || []).length > 1;
+      b.className = "op-thumb ip-thumb" + (clip.placeholder ? " ip-thumb--placeholder" : "") + (both ? " ip-thumb--both" : "");
       b.setAttribute("data-id", id);
       b.title = clip.title;
       b.setAttribute("aria-label", clip.title);
       b.style.setProperty("--arn", String(clip.out[0] / clip.out[1]));
+      b.style.setProperty("--panels", String((clip.outputs || ["erase"]).length + 2));
       if (clip.placeholder) {
         b.innerHTML = '<span class="ip-thumb__label">' + clip.title + "</span>";
       } else {

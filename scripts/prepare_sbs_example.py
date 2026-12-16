@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Pack a side-by-side inpainting render into a gallery example.
+"""Pack an inpainting example for the gallery from a source and its renders.
 
-    scripts/prepare_sbs_example.py <id> <render.mp4> [<id> <render.mp4> ...]
+    scripts/prepare_sbs_example.py <id> <source.mp4> <render.mp4> [<render.mp4> ...]
 
-The render shows the source on the left, with the masked object outlined in
-green, and the inpainted output on the right. This writes media/<id>.mp4, the
-[source | output | mask] packed video the example player expects (see
-prepare_example.sh), and media/posters/<id>.jpg:
+Each render shows the source on the left, with the selected subject outlined in
+green, and the inpainted output on the right. Several renders of the same source
+(say, an erase and a replace of one subject) pack into one example. This writes
+media/<id>.mp4, the video the example player expects, with panels
+[source | output 1 | ... | output N | mask], and media/posters/<id>.jpg:
 
-- mask: each green outline filled in, plus wherever the output differs from the
-  source inside that outline's convex hull (so outlines that run off the frame
-  still fill), merged with the previous frame's mask to keep it from flickering
-- source: the left panel with the outline painted out using the right panel,
-  which matches the source outside the edit
+- source: the clean source video, untouched
+- outputs: the right half of each render, in the order given
+- mask: each render's green outline filled in, plus wherever its output differs
+  from the source inside that outline's convex hull (so outlines that run off
+  the frame still fill), unioned across renders and merged with the previous
+  frame's mask to keep it from flickering
 
 Panels are 960px on the long side, retimed to 30fps. The result has no audio.
 """
@@ -39,8 +41,8 @@ def fill_holes(m):
     return cv2.bitwise_or(m, cv2.bitwise_not(reach))
 
 
-def outline(src):
-    hsv = cv2.cvtColor(src, cv2.COLOR_BGR2HSV)
+def outline(outlined):
+    hsv = cv2.cvtColor(outlined, cv2.COLOR_BGR2HSV)
     return cv2.morphologyEx(cv2.inRange(hsv, (45, 120, 120), (80, 255, 255)), cv2.MORPH_CLOSE, disk(7))
 
 
@@ -69,65 +71,78 @@ def probe_size(path):
     return int(w), int(h)
 
 
-def pack(id_, render, root):
-    w, h = probe_size(render)
-    pw, ph = w // 2, h
+def reader(path, vf):
+    return subprocess.Popen([
+        'ffmpeg', '-v', 'error', '-i', path, '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-',
+    ], stdout=subprocess.PIPE)
+
+
+def read_frame(proc, w, h):
+    buf = proc.stdout.read(w * h * 3)
+    if len(buf) < w * h * 3:
+        return None
+    return np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+
+
+def pack(id_, source, renders, root):
+    rw, rh = probe_size(renders[0])
+    pw, ph = rw // 2, rh
     if pw >= ph:
         ow, oh = PANEL_LONG, round(PANEL_LONG * ph / pw / 2) * 2
     else:
         oh, ow = PANEL_LONG, round(PANEL_LONG * pw / ph / 2) * 2
+    panels = len(renders) + 2
     dest = os.path.join(root, 'media', f'{id_}.mp4')
 
-    reader = subprocess.Popen([
-        'ffmpeg', '-v', 'error', '-i', render, '-vf', f'fps={FPS}',
-        '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-',
-    ], stdout=subprocess.PIPE)
+    src_proc = reader(source, f'fps={FPS},scale={pw}:{ph}')
+    render_procs = [reader(r, f'fps={FPS}') for r in renders]
     writer = subprocess.Popen([
         'ffmpeg', '-v', 'error', '-y',
-        '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{ow * 3}x{oh}', '-r', str(FPS), '-i', '-',
+        '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{ow * panels}x{oh}', '-r', str(FPS), '-i', '-',
         '-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
         '-an', '-movflags', '+faststart', dest,
     ], stdin=subprocess.PIPE)
 
-    frame_bytes = w * h * 3
+    def shrink(img):
+        return cv2.resize(img, (ow, oh), interpolation=cv2.INTER_AREA)
+
     prev = None
     frames = 0
     while True:
-        buf = reader.stdout.read(frame_bytes)
-        if len(buf) < frame_bytes:
+        src = read_frame(src_proc, pw, ph)
+        rendered = [read_frame(p, rw, rh) for p in render_procs]
+        if src is None or any(r is None for r in rendered):
             break
-        frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
-        src, out = frame[:, :pw], frame[:, pw:pw * 2]
-        green = outline(src)
-        m = mask_for(src, out, green)
+        outs = [r[:, pw:pw * 2] for r in rendered]
+        m = np.zeros((ph, pw), np.uint8)
+        for r, out in zip(rendered, outs):
+            m = cv2.bitwise_or(m, mask_for(src, out, outline(r[:, :pw])))
         mask = m if prev is None else cv2.bitwise_or(m, prev)
         prev = m
-        clean = src.copy()
-        line = cv2.dilate(green, disk(5)) > 0
-        clean[line] = out[line]
-        panels = [cv2.resize(p, (ow, oh), interpolation=cv2.INTER_AREA) for p in (clean, out)]
-        panels.append(cv2.cvtColor(cv2.resize(mask, (ow, oh), interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR))
-        writer.stdin.write(np.hstack(panels).tobytes())
+        row = [shrink(src)] + [shrink(o) for o in outs] + [cv2.cvtColor(shrink(mask), cv2.COLOR_GRAY2BGR)]
+        writer.stdin.write(np.hstack(row).tobytes())
         frames += 1
     writer.stdin.close()
-    if reader.wait() != 0 or writer.wait() != 0:
-        raise RuntimeError(f'ffmpeg failed packing {render}')
+    for p in [src_proc] + render_procs:
+        p.stdout.close()
+        p.wait()
+    if writer.wait() != 0:
+        raise RuntimeError(f'ffmpeg failed packing {id_}')
 
     poster = os.path.join(root, 'media', 'posters', f'{id_}.jpg')
     subprocess.check_call([
         'ffmpeg', '-v', 'error', '-y', '-ss', f'{frames / FPS / 3:.2f}', '-i', dest,
         '-frames:v', '1', '-q:v', '4', poster,
     ])
-    print(f'packed {dest} ({frames} frames, panel {ow}x{oh})')
+    print(f'packed {dest} ({frames} frames, {panels} panels of {ow}x{oh})')
 
 
 def main(args):
-    if not args or len(args) % 2:
+    if len(args) < 3:
         sys.exit(__doc__)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs(os.path.join(root, 'media', 'posters'), exist_ok=True)
-    for id_, render in zip(args[::2], args[1::2]):
-        pack(id_, os.path.abspath(render), root)
+    pack(args[0], os.path.abspath(args[1]), [os.path.abspath(r) for r in args[2:]], root)
 
 
 if __name__ == '__main__':
