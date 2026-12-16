@@ -38,13 +38,17 @@ Pack them into one frame-locked video and poster:
 scripts/prepare_example.sh <id> source.mp4 output.mp4 mask.mp4
 ```
 
-For side-by-side renders (source on the left with the masked object outlined in
-green, inpainted output on the right), `prepare_sbs_example.py` derives the
-mask and a clean source from the render itself:
+For side-by-side renders (source on the left with the selected subject outlined
+in green, inpainted output on the right), `prepare_sbs_example.py` takes the
+clean source plus one or more renders of it, and derives the mask from the
+outlines. Several renders of one source (an erase and a replace) pack into a
+single example whose toggle shows each result:
 
 ```bash
-scripts/prepare_sbs_example.py erase_1 ../inpaint_vids/erase_1.mp4 [<id> <render.mp4> ...]
+scripts/prepare_sbs_example.py glass_erase_replace source.mp4 erase.mp4 replace.mp4
 ```
+
+List the clip's results in order as `outputs` (e.g. `["erase", "replace"]`).
 
 Then add `<id>` to `CLIPS` (with `out` set to the panel size the script prints)
 and to `MEDIA.examples`. The Examples section stays
