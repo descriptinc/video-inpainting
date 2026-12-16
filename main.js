@@ -1033,7 +1033,8 @@
       var rect = e.currentTarget.getBoundingClientRect();
       video.currentTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * video.duration;
     });
-    addMuteToggle(tile, video);
+    // examples have no audio, so there's nothing to mute
+    video.muted = true;
     addFullscreenToggle(tile, video);
 
     function load(id) {

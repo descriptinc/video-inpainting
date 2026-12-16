@@ -14,7 +14,7 @@ prepare_example.sh), and media/posters/<id>.jpg:
 - source: the left panel with the outline painted out using the right panel,
   which matches the source outside the edit
 
-Panels are 960px on the long side, retimed to 30fps; audio comes from the render.
+Panels are 960px on the long side, retimed to 30fps. The result has no audio.
 """
 
 import os
@@ -85,9 +85,8 @@ def pack(id_, render, root):
     writer = subprocess.Popen([
         'ffmpeg', '-v', 'error', '-y',
         '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{ow * 3}x{oh}', '-r', str(FPS), '-i', '-',
-        '-i', render, '-map', '0:v', '-map', '1:a?', '-shortest',
         '-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', dest,
+        '-an', '-movflags', '+faststart', dest,
     ], stdin=subprocess.PIPE)
 
     frame_bytes = w * h * 3
