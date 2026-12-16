@@ -39,7 +39,9 @@
   var MEDIA_BASE = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
     ? ""
     : "https://storage.googleapis.com/lyrebird-research-web-demos/video-inpainting/";
-  function videoUrl(id) { return MEDIA_BASE ? MEDIA_BASE + id + ".mp4" : "media/" + id + ".mp4"; }
+  // GCS's edge cache holds an object for up to an hour after it's replaced; bump this on re-upload.
+  var MEDIA_VERSION = "2";
+  function videoUrl(id) { return MEDIA_BASE ? MEDIA_BASE + id + ".mp4?v=" + MEDIA_VERSION : "media/" + id + ".mp4"; }
   function posterUrl(id) { return "media/posters/" + id + ".jpg"; }
 
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
